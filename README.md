@@ -200,3 +200,66 @@ python slim_checkpoint.py --weights run/train/你的实验/best.pth --output run
 ```
 
 导出的文件继续支持本仓库预测和评价脚本；不支持断点恢复。仅精简 best.pth 不会减少仍保留的 last.pth 体积。
+
+## 11. DCAM 彩色特征热力图（只推理，不重新训练）
+
+新增独立入口 `visualize_dcam.py`。加载已有 `dcam`（baseline＋DCAM）或其他开启 DCAM 的权重，不临时修改模块开关、不更新参数、不改变训练/预测入口。只支持 CUDA；默认 FP32、单张前向，无反向传播，不做 CPU 神经网络运算。未开启 DCAM 的 baseline 权重会明确拒绝。
+
+先挑选 3–5 张代表性 512×512 测试图放入 `data/heatmap_examples/`。程序不会自动挑最好样本，不缩放、切块或自动旋转输入；若存在 EXIF 旋转标记会拒绝，以免 GT 错位。图片可以含多个前景类别；此功能画的是非类别特定的特征响应，不是 Grad-CAM 或类别注意力。
+
+```bash
+python -u visualize_dcam.py \
+  --weights run/ablation/gwfss_bs32_ep50/dcam_seed11/best.pth \
+  --input data/heatmap_examples \
+  --gt-dir /root/autodl-tmp/nclassbenchmark/data/GWFSSnclass/SegmentationClass \
+  --mask-encoding index \
+  --level 0 \
+  --device cuda:0 \
+  --output run/heatmaps/gwfss_dcam_level0
+```
+
+路径换成实际实验目录；单张输入图片也支持。不要将图片目录直接指向全部数据，除非确实希望全部导出。不需要另行准备骨干初始化权重。已有 matplotlib/Pillow/numpy 时不用增加依赖。
+
+- `--level 0/1/2` 分别选 `fem[0]/fem[1]/fem[2]`，512输入时输出空间尺寸依次为64×64、32×32、16×16。一次只记录选定层，其余网络照常执行。
+- `--gt-dir` 可省略。提供时按输入相对路径找同名 PNG，原图/GT必须同尺寸；P模式直接读取类别索引，不转灰度破坏索引。若输入有子目录，GT也需要匹配相对层级。
+- 二分类0/255 GT需 `--mask-encoding binary255`；多分类0..K-1使用 `index`。不支持忽略标签255；错误编码、缺图、尺寸不符明确报错。GT只用于展示，不用于特征计算或选色标。
+- P模式GT使用它的调色板同时染色预测图；灰度GT或无GT时使用固定默认调色板，类别1为绿。默认颜色本身不推断类别语义。
+- `--cmap turbo` 可选 `viridis`、`jet`；`--alpha 0.45` 控制原图与伪彩色叠加强度。
+- `--save-arrays` 可选保存原生特征分辨率的二维响应 NPY，不保存完整C通道特征。
+- 输出必须为空/新目录，不覆盖人工图或既有结果。中断后已有图片保留，但该入口暂无续跑/覆盖选项，重跑使用新目录。
+
+### 到底记录什么
+
+用 forward hook 记录同一模型的一处 DCAM：
+
+1. `project_high` 的输出 H：深层输入经1×1投影后的特征。
+2. 整个 DCAM 的输出 Y：H＋经过浅层信息调制、细化后的残差。
+
+两者逐通道取绝对值后求均值：`A=mean(abs(F),channel)`，双线性上采样到原图尺寸；每张图片的 H/Y 使用**共同最小值和最大值**归一化，再染色并叠加原图，不分别拉伸制造对比。常数响应对显示最低色并在色条标明无空间对比。不同图片各自归一化，因此不能直接用跨图片颜色比较绝对强度；不同特征阶段的表示也不同，共用色标不等于语义或幅值可直接作为模型效果分数。
+
+这不是 baseline vs baseline＋DCAM：H是模块内的深层投影，Y融合了浅层信息，两图变化反映整个融合调制过程，不能全部归因于某个内部算子。不会修改模型forward或计算注意力梯度。前向结束/异常后移除hook。
+
+### 输出
+
+每张图片放在 `output/images/<原相对路径去扩展名>/`：
+
+| 文件 | 内容 |
+|---|---|
+| projected_deep_overlay.jpg | 深层投影 H 的彩色响应叠加 |
+| dcam_output_overlay.jpg | DCAM 输出 Y 的彩色响应叠加 |
+| prediction.png | P模式类别索引预测掩膜 |
+| comparison.png | 原图、可选GT、H、Y、预测的横向对照 |
+| colorbar.png | H/Y共用响应色条 |
+| projected_deep.npy / dcam_output.npy | 仅 --save-arrays；原生尺寸二维响应 |
+
+`run.json` 保存权重SHA256、模型配置、轮次索引、选层、聚合/插值/归一化规则、显示参数、各图共同范围、输入与GT哈希。无最大连通域等额外后处理；不运行指标评估。色图不代表类别概率，“更红”不能单独证明模块更好，应结合已有定量消融和预测结果。
+
+轻量验证（不会导入torch或运行CPU网络）：
+
+```bash
+python -m unittest discover -s tests -p 'test_feature_heatmaps.py' -v
+python visualize_dcam.py --help
+```
+
+已覆盖共享色标、常数/异常响应、GT索引/调色板、原图不变、路径冲突及模拟hook记录/清理，并检查合成图排版。真实checkpoint CUDA前向、实际响应质量需在服务器验证；轻量测试不等于精度验证。
+
