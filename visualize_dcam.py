@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 from utils.feature_heatmaps import (plan_inputs, resize_response, normalize_pair,
-    heatmap_overlay, default_palette, load_gt, indexed_mask, panel)
+    heatmap_overlay, default_palette, load_gt, indexed_mask)
 
 
 def parser():
@@ -120,17 +120,16 @@ def main(args):
                 before_image = heatmap_overlay(image,bnorm,args.cmap,args.alpha)
                 after_image = heatmap_overlay(image,anorm,args.cmap,args.alpha)
                 palette = default_palette(classes)
-                images,titles = [image],['Input']
                 if gt_root:
                     gt,palette = load_gt(gt_root/relative.with_suffix('.png'),classes,image.size,args.mask_encoding)
-                    images.append(indexed_mask(gt,palette));titles.append('Ground truth')
                 mask = indexed_mask(prediction,palette)
-                images.extend([before_image,after_image,mask]);titles.extend(['Projected deep H','DCAM output Y','Prediction'])
                 destination.mkdir(parents=True,exist_ok=True)
+                image.save(destination/'input.png')
+                if gt_root:
+                    indexed_mask(gt,palette).save(destination/'ground_truth.png')
                 before_image.save(destination/'projected_deep_overlay.jpg',quality=95)
                 after_image.save(destination/'dcam_output_overlay.jpg',quality=95)
                 mask.save(destination/'prediction.png')
-                panel(images,titles).save(destination/'comparison.png')
                 # Explicit shared colorbar, including degenerate all-constant maps.
                 from matplotlib.figure import Figure
                 from matplotlib.backends.backend_agg import FigureCanvasAgg

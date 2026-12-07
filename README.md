@@ -241,14 +241,15 @@ python -u visualize_dcam.py \
 
 ### 输出
 
-每张图片放在 `output/images/<原相对路径去扩展名>/`：
+每张图片的结果分别存入 `output/images/<原相对路径去扩展名>/`，所有子图独立保存：
 
 | 文件 | 内容 |
 |---|---|
+| input.png | 原图（无损 PNG，保持原尺寸） |
+| ground_truth.png | GT 类别索引掩膜，仅提供 `--gt-dir` 时保存 |
 | projected_deep_overlay.jpg | 深层投影 H 的彩色响应叠加 |
 | dcam_output_overlay.jpg | DCAM 输出 Y 的彩色响应叠加 |
 | prediction.png | P模式类别索引预测掩膜 |
-| comparison.png | 原图、可选GT、H、Y、预测的横向对照 |
 | colorbar.png | H/Y共用响应色条 |
 | projected_deep.npy / dcam_output.npy | 仅 --save-arrays；原生尺寸二维响应 |
 
@@ -261,5 +262,5 @@ python -m unittest discover -s tests -p 'test_feature_heatmaps.py' -v
 python visualize_dcam.py --help
 ```
 
-已覆盖共享色标、常数/异常响应、GT索引/调色板、原图不变、路径冲突及模拟hook记录/清理，并检查合成图排版。真实checkpoint CUDA前向、实际响应质量需在服务器验证；轻量测试不等于精度验证。
+已覆盖共享色标、常数/异常响应、GT索引/调色板、原图不变、路径冲突及模拟hook记录/清理，。真实checkpoint CUDA前向、实际响应质量需在服务器验证；轻量测试不等于精度验证。
 
